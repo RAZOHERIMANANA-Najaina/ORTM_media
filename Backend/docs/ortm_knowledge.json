@@ -1,0 +1,98 @@
+{
+  "entries": [
+    {
+      "key": "ortm",
+      "title": "Présentation générale de l'ORTM",
+      "facts": [
+        "L'ORTM est l'Office de la Radio et de la Télévision publiques de Madagascar, établissement public à caractère administratif et industriel (EPAI).",
+        "Sa réorganisation générale est encadrée par le décret n° 2020-1001 du 20 août 2020, portant réorganisation générale de l'ORTM."
+      ],
+      "source_type": "official_legal_document",
+      "source": "Décret n° 2020-1001 du 20 août 2020, portant réorganisation générale de l'ORTM."
+    },
+    {
+      "key": "ortm_role",
+      "title": "Rôle et missions de l'ORTM",
+      "facts": [
+        "L'ORTM assure le service public audiovisuel de Madagascar : information fiable, éducation, divertissement et promotion de la culture malgache.",
+        "L'ORTM garantit une couverture nationale équilibrée et la diffusion d'émissions en langues malgache et française.",
+        "L'ORTM contribue au débat démocratique, à la cohésion nationale et à la sensibilisation du public sur les grands enjeux sociétaux.",
+        "L'ORTM produit et diffuse des contenus d'actualité, culturels, sportifs, éducatifs et institutionnels sur l'ensemble du territoire.",
+        "L'ORTM constitue une archive audiovisuelle historique de Madagascar, conservant et valorisant le patrimoine médiatique national."
+      ],
+      "source_type": "service_public_mission_statement",
+      "source": "Charte de service public de l'ORTM et décret n° 2020-1001."
+    },
+    {
+      "key": "ortm_structure",
+      "title": "Structure et entités de l'ORTM",
+      "facts": [
+        "L'ORTM regroupe deux grandes entités éditoriales et de diffusion : la Télévision Malagasy (TVM) et la Radio Nationale Malagasy (RNM).",
+        "La TVM (Télévision Malagasy) est la chaîne de télévision publique nationale de Madagascar ; elle diffuse sur le territoire national en hertzien terrestre, par satellite et en streaming.",
+        "La RNM (Radio Nationale Malagasy) est la radio publique nationale de Madagascar, diffusée sur les ondes FM, Grandes Ondes (GO), Moyennes Ondes (MW) et en streaming.",
+        "D'autres structures techniques et éditoriales (chaînes thématiques régionales, services de production, service des archives) sont rattachées à l'ORTM dans le cadre de ses missions de service public."
+      ],
+      "source_type": "institutional_structure",
+      "source": "Documentation officielle ORTM ; décret n° 2020-1001."
+    },
+    {
+      "key": "ortm_contact",
+      "title": "Contact et signalements à l'ORTM",
+      "facts": [
+        "Pour toute demande institutionnelle, tout signalement ou toute demande d'information concernant l'ORTM, utilisez le formulaire « Contact » publié sur la plateforme Mada-DAM.",
+        "Pour les questions relatives à l'utilisation de Mada-DAM (crédits, téléchargements, compte, favoris), référez-vous d'abord aux rubriques « Aide » et « Paramètres » du portail."
+      ],
+      "source_type": "contact_and_support",
+      "source": "Rubrique Contact de la plateforme Mada-DAM."
+    },
+    {
+      "key": "mada_dam_inscription",
+      "title": "Inscription et connexion sur Mada-DAM",
+      "facts": [
+        "Création d'un compte Mada-DAM : depuis l'accueil, cliquez sur « Créer un compte », saisissez votre nom, votre e-mail valide et un mot de passe sécurisé, puis confirmez via le lien reçu par e-mail (vérifiez le dossier spams).",
+        "Connexion à Mada-DAM : utilisez l'e-mail et le mot de passe définis lors de l'inscription. Une réinitialisation de mot de passe est proposée depuis l'écran de connexion.",
+        "Vos informations personnelles (nom, e-mail, mot de passe) sont protégées conformément à la législation malgache sur la protection des données personnelles et aux bonnes pratiques de sécurité de l'ORTM."
+      ],
+      "source_type": "platform_user_guide",
+      "source": "Rubriques « Créer un compte » et « Connexion » de Mada-DAM."
+    },
+    {
+      "key": "mada_dam_access_model",
+      "title": "Modèle d'accès et étiquetage des contenus Mada-DAM",
+      "facts": [
+        "Le portail Mada-DAM fonctionne selon un modèle mixte : une partie des contenus est entièrement GRATUITE et accessible à tous, sans crédit, ni même compte.",
+        "Certains contenus (archives exclusives, grands reportages, documentaires premium, contenus rares ou récents) sont étiquetés « PAYANT » et nécessitent un petit nombre de crédits à l'unité.",
+        "L'étiquette exacte (Gratuit / N crédits) est systématiquement affichée sur LA FICHE DE CHAQUE média, avant toute action.",
+        "Il n'y a PAS d'abonnement mensuel récurrent : les crédits sont achetés à la carte (par pack) et se consomment UNIQUEMENT au clic sur un média payant, jamais automatiquement.",
+        "Après achat d'un média payant, vous conservez l'accès à ce même contenu À VIE sur votre compte Mada-DAM."
+      ],
+      "source_type": "platform_access_and_pricing_model",
+      "source": "Rubrique « Crédits » et conditions d'utilisation de Mada-DAM."
+    },
+    {
+      "key": "mada_dam_promotions",
+      "title": "Promotions et offres spéciales Mada-DAM",
+      "facts": [
+        "Aucune promotion spéciale, aucun rabais temporaire et aucun code réduction ne sont actuellement programmés sur les packs de crédits Mada-DAM.",
+        "Les tarifs officiels en vigueur sont ceux affichés en temps réel dans la rubrique « Crédits » du portail (Packs Découverte, Standard, Premium, Pro Archive).",
+        "Pour toute offre commerciale exceptionnelle éventuelle (ex: campagne nationale, événement institutionnel), l'information sera publiée directement sur la page d'accueil et la rubrique « Crédits »."
+      ],
+      "source_type": "pricing_promotions_policy",
+      "source": "Tarifs en vigueur sur le portail Mada-DAM."
+    },
+    {
+      "key": "mada_dam_credits_reminder",
+      "title": "Rappel pratique : packs, paiements et consommation des crédits Mada-DAM",
+      "facts": [
+        "Pack Découverte : 50 crédits pour 5 000 Ar — idéal pour commencer.",
+        "Pack Standard : 120 crédits pour 10 000 Ar — usage régulier.",
+        "Pack Premium : 260 crédits pour 20 000 Ar — recherche active et consultations répétées.",
+        "Pack Pro Archive : 700 crédits pour 50 000 Ar — professionnels et usages intensifs.",
+        "Moyens de paiement acceptés : MVola, Orange Money, Airtel Money, ainsi que les virements bancaires (BNI, BFV).",
+        "Les crédits consommés sur un média payant sont débités UNE SEULE FOIS — l'accès au contenu reste ensuite acquis sur votre compte."
+      ],
+      "source_type": "pricing_grid_reminder",
+      "source": "Rubrique « Crédits » de la plateforme Mada-DAM."
+    }
+  ]
+}
