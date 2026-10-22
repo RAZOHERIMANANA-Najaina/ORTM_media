@@ -40,6 +40,11 @@ from dependencies.permissions import (
 )
 from services.monetisation.access_service import verifier_acces_media, debloquer_media
 from services.monetisation.wallet_service import obtenir_ou_creer_wallet
+from services.watermark_service import (
+    queue_uploaded_video,
+    run_pending_watermarks,
+    settings_has_usable_logo,
+)
 
 router = APIRouter(prefix="/medias", tags=["Médias"])
 
@@ -151,6 +156,7 @@ def lire_fichier_protege(
             .filter(
                 or_(
                     func.replace(models.Media.chemin_fichier, "\\", "/") == normalized_rel_path,
+                    func.replace(models.Media.watermarked_file_path, "\\", "/") == normalized_rel_path,
                     func.replace(models.Media.miniature, "\\", "/") == normalized_rel_path,
                 )
             )
@@ -187,11 +193,13 @@ def lire_fichier_protege(
                         detail=f"Contenu payant ({prix} crédits). Vous devez d'abord débloquer ce contenu pour le visionner.",
                     )
         else:
-            if not current_user:
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Authentification requise.",
-                )
+            # Ne jamais transformer ce point d'accès en explorateur du dossier
+            # uploads : notamment, l'original d'une vidéo marquée ne doit être
+            # servi que par la route autorisée /{media_id}/original.
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Fichier média introuvable.",
+            )
 
         if not safe_path.is_file():
             raise HTTPException(
@@ -293,10 +301,19 @@ def televerser_media(
         vues=0,
         telechargements=0,
     )
+    if tm_upper == "VIDEO":
+        # L'upload reste immédiatement disponible pour le circuit éditorial;
+        # le rendu FFmpeg est fait hors requête et ne remplace jamais la source.
+        queue_uploaded_video(nouveau_media)
 
     db.add(nouveau_media)
     db.commit()
     db.refresh(nouveau_media)
+
+    if tm_upper == "VIDEO":
+        watermark_settings = db.query(models.WatermarkSettings).order_by(models.WatermarkSettings.id.asc()).first()
+        if watermark_settings and watermark_settings.is_enabled and settings_has_usable_logo(watermark_settings):
+            background_tasks.add_task(run_pending_watermarks)
 
     enregistrer_audit(
         db=db,
@@ -443,6 +460,30 @@ def obtenir_media(
     setattr(media, "a_reactionne", user_reacted)
     _annoter_categorie_ia(media)
     return media
+
+
+@router.get("/{media_id}/original")
+def telecharger_original_media(
+    media_id: int,
+    current_user: models.Utilisateur = Depends(require_permissions("media.download")),
+    db: Session = Depends(get_db),
+):
+    """Accès explicite et réservé à la source non filigranée."""
+    media = _get_media_or_404(db, media_id)
+    if not (is_validator_or_admin(current_user) or media.proprietaire_id == current_user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="L'accès au fichier original est réservé au propriétaire et aux équipes habilitées.",
+        )
+    source_value = media.original_file_path or media.chemin_fichier
+    source = _safe_upload_path(source_value)
+    if not source.is_file():
+        raise HTTPException(status_code=404, detail="Fichier original introuvable sur le serveur.")
+    return FileResponse(
+        str(source),
+        media_type=_file_media_type(str(source)),
+        filename=source.name,
+    )
 
 
 @router.get("/public/recherche", response_model=schemas.MediaSearchResponse)

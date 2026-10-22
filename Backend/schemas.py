@@ -333,6 +333,13 @@ class MediaResponse(MediaBase):
     # Indicateur si l'utilisateur courant a débloqué ce contenu (ou si gratuit)
     a_acces: Optional[bool] = None
 
+    # Etat de la version audiovisuelle diffusée. Les chemins d'origine sont
+    # volontairement absents de cette réponse publique.
+    watermarked_file_path: Optional[str] = None
+    watermark_processing_status: Optional[str] = None
+    watermark_processed_at: Optional[datetime] = None
+    watermark_version: Optional[int] = None
+
     class Config:
         from_attributes = True
 
@@ -347,6 +354,73 @@ class MediaSearchResponse(BaseModel):
 class VueIncrementResponse(BaseModel):
     ok: bool
     vues: int
+
+
+# --- FILIGRANE AUDIOVISUEL ---
+class WatermarkSettingsResponse(BaseModel):
+    has_logo: bool = False
+    logo_filename: Optional[str] = None
+    position: str = "CENTER"
+    size_percent: float = 12.0
+    margin_percent: float = 3.0
+    opacity: float = 0.85
+    is_enabled: bool = False
+    version: int = 0
+    updated_at: Optional[datetime] = None
+
+
+class WatermarkSettingsUpdate(BaseModel):
+    position: Optional[str] = None
+    size_percent: Optional[float] = None
+    margin_percent: Optional[float] = None
+    opacity: Optional[float] = None
+    is_enabled: Optional[bool] = None
+
+
+class WatermarkMigrationStartRequest(BaseModel):
+    batch_size: int = 3
+    confirmed: bool = False
+
+
+class WatermarkMigrationResponse(BaseModel):
+    id: int
+    state: str
+    is_dry_run: bool = False
+    batch_size: int
+    detected_total: int
+    queued_total: int
+    completed_total: int
+    failed_total: int
+    skipped_total: int
+    required_disk_bytes: int = 0
+    available_disk_bytes: int = 0
+    started_at: Optional[datetime] = None
+    paused_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class WatermarkFailureResponse(BaseModel):
+    media_id: int
+    titre: str
+    error: Optional[str] = None
+    updated_at: Optional[datetime] = None
+
+
+class WatermarkDashboardResponse(BaseModel):
+    settings: WatermarkSettingsResponse
+    migration: Optional[WatermarkMigrationResponse] = None
+    total_videos: int = 0
+    pending: int = 0
+    processing: int = 0
+    completed: int = 0
+    failed: int = 0
+    not_configured: int = 0
+    eligible_for_current_version: int = 0
+    available_disk_bytes: int = 0
+    failures: list[WatermarkFailureResponse] = []
 
 
 # --- SCHÉMAS VERSION MÉDIA ---

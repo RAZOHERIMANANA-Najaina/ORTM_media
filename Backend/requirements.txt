@@ -48,5 +48,6 @@ uvicorn==0.47.0
 Werkzeug==3.1.6
 opencv-python
 Pillow
+CairoSVG>=2.7,<3
 
 imageio-ffmpeg==0.6.0

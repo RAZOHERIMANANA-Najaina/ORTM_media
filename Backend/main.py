@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from database import engine
 import models
 from core.config import get_settings
-from routers import auth, utilisateurs, roles, medias, analyses_ia, versions, commentaires, favoris, audits, wallet, credit_packs, payments, admin_credits, payment_methods, assistant
+from routers import auth, utilisateurs, roles, medias, analyses_ia, versions, commentaires, favoris, audits, wallet, credit_packs, payments, admin_credits, payment_methods, assistant, watermarks
 
 # ──────────────────────────────────────────────────────────
 # Auto-migration : ajouter les colonnes manquantes
@@ -49,6 +49,14 @@ def _auto_migrate():
                 ("type_acces", "VARCHAR(20) DEFAULT 'GRATUIT'"),
                 ("prix_credits", "INTEGER DEFAULT 0"),
                 ("est_telechargeable", "BOOLEAN DEFAULT TRUE"),
+                ("original_file_path", "VARCHAR(255)"),
+                ("watermarked_file_path", "VARCHAR(255)"),
+                ("watermark_processing_status", "VARCHAR(30) DEFAULT 'NOT_CONFIGURED'"),
+                ("watermark_processed_at", "TIMESTAMP"),
+                ("watermark_version", "INTEGER"),
+                ("watermark_error", "TEXT"),
+                ("watermark_source", "VARCHAR(30)"),
+                ("watermark_migration_id", "INTEGER"),
             ]
             for name, dtype in media_cols_add:
                 if name not in cols_medias:
@@ -290,6 +298,7 @@ app.include_router(auth.legacy_router)
 app.include_router(utilisateurs.router)
 app.include_router(roles.router)
 app.include_router(medias.router)
+app.include_router(watermarks.router)
 app.include_router(analyses_ia.router)
 app.include_router(versions.router)
 app.include_router(commentaires.router)

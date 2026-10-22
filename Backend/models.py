@@ -75,6 +75,18 @@ class Media(Base):
     prix_credits = Column(Integer, default=0, nullable=False)
     est_telechargeable = Column(Boolean, default=True, nullable=False)
 
+    # Filigrane audiovisuel. `chemin_fichier` reste le fichier diffusé : il
+    # bascule vers la version marquée uniquement après validation du rendu.
+    # La source d'origine n'est donc jamais remplacée.
+    original_file_path = Column(String(255), nullable=True)
+    watermarked_file_path = Column(String(255), nullable=True)
+    watermark_processing_status = Column(String(30), default="NOT_CONFIGURED", nullable=False)
+    watermark_processed_at = Column(DateTime, nullable=True)
+    watermark_version = Column(Integer, nullable=True)
+    watermark_error = Column(Text, nullable=True)
+    watermark_source = Column(String(30), nullable=True)  # UPLOAD | MIGRATION | RETRY
+    watermark_migration_id = Column(Integer, ForeignKey("watermark_migrations.id"), nullable=True)
+
     proprietaire_id = Column(Integer, ForeignKey("utilisateurs.id"), nullable=False)
     proprietaire = relationship("Utilisateur", back_populates="medias")
 
@@ -95,6 +107,50 @@ class VersionMedia(Base):
 
     media_id = Column(Integer, ForeignKey("medias.id"), nullable=False)
     media = relationship("Media", back_populates="versions")
+
+
+class WatermarkSettings(Base):
+    """Configuration unique et versionnée du logo de diffusion."""
+
+    __tablename__ = "watermark_settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    logo_original_path = Column(String(255), nullable=True)
+    logo_render_path = Column(String(255), nullable=True)
+    logo_filename = Column(String(255), nullable=True)
+    # Le filigrane est volontairement centré afin de rester visible quel que
+    # soit le recadrage ou le format de la vidéo.
+    position = Column(String(30), default="CENTER", nullable=False)
+    size_percent = Column(Float, default=12.0, nullable=False)
+    margin_percent = Column(Float, default=3.0, nullable=False)
+    opacity = Column(Float, default=0.85, nullable=False)
+    is_enabled = Column(Boolean, default=False, nullable=False)
+    version = Column(Integer, default=0, nullable=False)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    updated_by_id = Column(Integer, ForeignKey("utilisateurs.id"), nullable=True)
+
+
+class WatermarkMigration(Base):
+    """Historique et contrôle d'une migration de filigrane par lots."""
+
+    __tablename__ = "watermark_migrations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    state = Column(String(30), default="IDLE", nullable=False)  # SIMULATION | RUNNING | PAUSED | COMPLETED
+    is_dry_run = Column(Boolean, default=False, nullable=False)
+    batch_size = Column(Integer, default=3, nullable=False)
+    detected_total = Column(Integer, default=0, nullable=False)
+    queued_total = Column(Integer, default=0, nullable=False)
+    completed_total = Column(Integer, default=0, nullable=False)
+    failed_total = Column(Integer, default=0, nullable=False)
+    skipped_total = Column(Integer, default=0, nullable=False)
+    required_disk_bytes = Column(Integer, default=0, nullable=False)
+    available_disk_bytes = Column(Integer, default=0, nullable=False)
+    metadata_backup_path = Column(String(255), nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    paused_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    requested_by_id = Column(Integer, ForeignKey("utilisateurs.id"), nullable=True)
 
 class AnalyseIA(Base):
     __tablename__ = "analyses_ia"
