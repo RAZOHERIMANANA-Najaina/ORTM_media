@@ -298,7 +298,6 @@ def start_migration(
         request=request,
     )
     background_tasks.add_task(run_pending_watermarks, migration.id, migration.batch_size)
-    background_tasks.add_task(run_pending_watermarks)
     return _migration_response(migration)
 
 
@@ -352,7 +351,6 @@ def resume_migration(
         request=request,
     )
     background_tasks.add_task(run_pending_watermarks, migration.id, migration.batch_size)
-    background_tasks.add_task(run_pending_watermarks)
     return _migration_response(migration)
 
 

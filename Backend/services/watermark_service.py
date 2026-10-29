@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO, Iterable
@@ -37,6 +38,7 @@ MAX_LOGO_BYTES = 5 * 1024 * 1024
 SUPPORTED_LOGO_SUFFIXES = {".png", ".svg", ".jpg", ".jpeg"}
 POSITIONS = {"CENTER"}
 _worker_lock = threading.Lock()
+MAX_CONCURRENT_WATERMARK_RENDERS = 3
 
 
 class WatermarkError(RuntimeError):
@@ -45,6 +47,16 @@ class WatermarkError(RuntimeError):
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _render_worker_count(batch_size: int, cpu_count: int | None = None) -> int:
+    """Calcule un parallélisme sûr pour les rendus FFmpeg coûteux."""
+    cores = max(1, cpu_count if cpu_count is not None else (os.cpu_count() or 1))
+    return min(
+        max(1, int(batch_size)),
+        MAX_CONCURRENT_WATERMARK_RENDERS,
+        max(1, cores // 2),
+    )
 
 
 def _storage_root() -> Path:
@@ -99,12 +111,17 @@ def _ffprobe_binary() -> str:
     raise WatermarkError("FFprobe est requis pour vérifier les vidéos produites.")
 
 
-def _run(args: list[str], timeout_seconds: int) -> subprocess.CompletedProcess[bytes]:
+def _run(
+    args: list[str],
+    timeout_seconds: int,
+    *,
+    capture_stdout: bool = False,
+) -> subprocess.CompletedProcess[bytes]:
     try:
         return subprocess.run(
             args,
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if capture_stdout else subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             check=False,
             timeout=timeout_seconds,
@@ -128,6 +145,7 @@ def validate_video(path: Path) -> dict:
             str(path),
         ],
         timeout_seconds=60,
+        capture_stdout=True,
     )
     if result.returncode != 0:
         raise WatermarkError("La vérification FFprobe de la vidéo a échoué.")
@@ -260,6 +278,36 @@ def settings_has_usable_logo(settings: models.WatermarkSettings) -> bool:
         return False
 
 
+def is_ready_for_public_playback(media: models.Media) -> bool:
+    """Indique si le fichier qui peut être diffusé publiquement est sûr.
+
+    Une vidéo ne doit jamais basculer vers le portail public tant que la
+    sortie FFmpeg n'a pas été validée.  Les autres types de média ne sont pas
+    concernés par le filigrane audiovisuel.
+    """
+    if (media.type_media or "").upper() != "VIDEO":
+        return True
+    if media.watermark_processing_status == "COMPLETED" and media.watermarked_file_path:
+        try:
+            return _as_storage_path(media.watermarked_file_path).is_file()
+        except WatermarkError:
+            return False
+
+    # Si aucun logo n'est configuré, la sortie d'optimisation web validée est
+    # diffusable. Un filigrane en attente ou en erreur ne contourne jamais la
+    # politique historique de publication.
+    if (
+        media.watermark_processing_status == "NOT_CONFIGURED"
+        and getattr(media, "video_optimization_status", None) == "COMPLETED"
+        and getattr(media, "optimized_file_path", None)
+    ):
+        try:
+            return _as_storage_path(media.optimized_file_path).is_file()
+        except WatermarkError:
+            return False
+    return False
+
+
 def _is_current(media: models.Media, settings: models.WatermarkSettings) -> bool:
     if (
         media.watermark_processing_status != "COMPLETED"
@@ -299,7 +347,9 @@ def _output_for(media: models.Media, version: int) -> Path:
 def _render_media(media: models.Media, settings: models.WatermarkSettings) -> str:
     if not settings_has_usable_logo(settings):
         raise WatermarkError("Aucun logo préparé n'est disponible pour le traitement.")
-    source_value = media.original_file_path or media.chemin_fichier
+    # L'optimiseur s'exécute avant ce worker. Son MP4 H.264/AAC sert donc de
+    # source afin que la version accessible conserve les optimisations web.
+    source_value = media.optimized_file_path or media.original_file_path or media.chemin_fichier
     source = _as_storage_path(source_value)
     if not source.is_file():
         raise WatermarkError("Le fichier source original est introuvable.")
@@ -330,8 +380,8 @@ def _render_media(media: models.Media, settings: models.WatermarkSettings) -> st
         _ffmpeg_binary(), "-nostdin", "-y", "-i", str(source), "-loop", "1", "-i", str(logo),
         "-filter_complex", filter_complex,
         "-map", "[v]", "-map", "0:a?", "-map_metadata", "0",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "23",
+        "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-shortest",
         str(temporary),
     ]
     try:
@@ -382,6 +432,36 @@ def _update_migration_counts(db: Session, migration: models.WatermarkMigration) 
         migration.state = "COMPLETED"
         migration.completed_at = _utcnow()
     db.commit()
+
+
+def recover_interrupted_migrations() -> list[tuple[int, int]]:
+    """Replace orphaned processing states after an application restart."""
+    db = SessionLocal()
+    try:
+        migrations = (
+            db.query(models.WatermarkMigration)
+            .filter(models.WatermarkMigration.state == "RUNNING")
+            .order_by(models.WatermarkMigration.id.asc())
+            .all()
+        )
+        if not migrations:
+            return []
+
+        migration_ids = [migration.id for migration in migrations]
+        db.query(models.Media).filter(
+            models.Media.watermark_migration_id.in_(migration_ids),
+            models.Media.watermark_processing_status == "PROCESSING",
+        ).update(
+            {
+                models.Media.watermark_processing_status: "PENDING",
+                models.Media.watermark_error: "Traitement interrompu par un redémarrage du serveur; relancé automatiquement.",
+            },
+            synchronize_session=False,
+        )
+        db.commit()
+        return [(migration.id, migration.batch_size) for migration in migrations]
+    finally:
+        db.close()
 
 
 def _process_claimed_media(media_id: int, migration_id: int | None = None) -> None:
@@ -458,11 +538,11 @@ def _process_claimed_media(media_id: int, migration_id: int | None = None) -> No
 
 
 def run_pending_watermarks(migration_id: int | None = None, batch_size: int = 3) -> None:
-    """Worker local, séquentiel et idempotent appelé par BackgroundTasks."""
+    """Worker local par lots, idempotent, appelé par BackgroundTasks."""
     if not _worker_lock.acquire(blocking=False):
         return
     try:
-        processed_in_batch = 0
+        workers = _render_worker_count(batch_size)
         while True:
             db = SessionLocal()
             try:
@@ -472,34 +552,34 @@ def run_pending_watermarks(migration_id: int | None = None, batch_size: int = 3)
                     ).first()
                     if not migration or migration.state != "RUNNING":
                         return
-                media = _next_pending(db, migration_id)
-                if not media:
-                    if migration_id:
-                        migration = db.query(models.WatermarkMigration).filter(
-                            models.WatermarkMigration.id == migration_id
-                        ).first()
-                        if migration:
-                            _update_migration_counts(db, migration)
-                    return
-                media_id = media.id
+                media_ids = []
+                for _ in range(workers):
+                    media = _next_pending(db, migration_id)
+                    if not media:
+                        break
+                    media_ids.append(media.id)
             finally:
                 db.close()
-            _process_claimed_media(media_id, migration_id)
-            processed_in_batch += 1
-            # Le travail reste séquentiel; ce point de contrôle permet une pause
-            # entre lots sans conserver les vidéos en mémoire.
-            if processed_in_batch >= max(1, batch_size):
-                processed_in_batch = 0
+            if not media_ids:
                 if migration_id:
                     db = SessionLocal()
                     try:
                         migration = db.query(models.WatermarkMigration).filter(
                             models.WatermarkMigration.id == migration_id
                         ).first()
-                        if not migration or migration.state != "RUNNING":
-                            return
+                        if migration:
+                            _update_migration_counts(db, migration)
                     finally:
                         db.close()
+                return
+
+            with ThreadPoolExecutor(max_workers=len(media_ids)) as executor:
+                futures = [
+                    executor.submit(_process_claimed_media, media_id, migration_id)
+                    for media_id in media_ids
+                ]
+                for future in futures:
+                    future.result()
     finally:
         _worker_lock.release()
 

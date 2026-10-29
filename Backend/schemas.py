@@ -339,6 +339,10 @@ class MediaResponse(MediaBase):
     watermark_processing_status: Optional[str] = None
     watermark_processed_at: Optional[datetime] = None
     watermark_version: Optional[int] = None
+    optimized_file_path: Optional[str] = None
+    video_optimization_status: Optional[str] = None
+    video_optimized_at: Optional[datetime] = None
+    video_optimization_error: Optional[str] = None
 
     class Config:
         from_attributes = True

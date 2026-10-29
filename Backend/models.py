@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Text, Float, DateTime, ForeignKey, Boolean
+from sqlalchemy import BigInteger, Column, Integer, String, Text, Float, DateTime, ForeignKey, Boolean
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from database import Base
@@ -87,6 +87,13 @@ class Media(Base):
     watermark_source = Column(String(30), nullable=True)  # UPLOAD | MIGRATION | RETRY
     watermark_migration_id = Column(Integer, ForeignKey("watermark_migrations.id"), nullable=True)
 
+    # Optimisation web des vidéos. L'original reste disponible pour les
+    # traitements ultérieurs et le fichier optimisé est publié atomiquement.
+    optimized_file_path = Column(String(255), nullable=True)
+    video_optimization_status = Column(String(30), default="NOT_REQUIRED", nullable=False)
+    video_optimized_at = Column(DateTime, nullable=True)
+    video_optimization_error = Column(Text, nullable=True)
+
     proprietaire_id = Column(Integer, ForeignKey("utilisateurs.id"), nullable=False)
     proprietaire = relationship("Utilisateur", back_populates="medias")
 
@@ -144,8 +151,9 @@ class WatermarkMigration(Base):
     completed_total = Column(Integer, default=0, nullable=False)
     failed_total = Column(Integer, default=0, nullable=False)
     skipped_total = Column(Integer, default=0, nullable=False)
-    required_disk_bytes = Column(Integer, default=0, nullable=False)
-    available_disk_bytes = Column(Integer, default=0, nullable=False)
+    # Disk sizes are stored in bytes and can exceed PostgreSQL INTEGER's limit.
+    required_disk_bytes = Column(BigInteger, default=0, nullable=False)
+    available_disk_bytes = Column(BigInteger, default=0, nullable=False)
     metadata_backup_path = Column(String(255), nullable=True)
     started_at = Column(DateTime, nullable=True)
     paused_at = Column(DateTime, nullable=True)

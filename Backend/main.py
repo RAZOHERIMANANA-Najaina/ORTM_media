@@ -1,4 +1,5 @@
 import os
+import threading
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from database import engine
@@ -11,13 +12,18 @@ from routers import auth, utilisateurs, roles, medias, analyses_ia, versions, co
 # (compatible PostgreSQL et SQLite, sans casser les bases existantes)
 # ──────────────────────────────────────────────────────────
 def _auto_migrate():
-    from sqlalchemy import inspect, text
+    from sqlalchemy import BigInteger, inspect, text
     insp = inspect(engine)
     try:
         cols_users = {c["name"] for c in insp.get_columns("utilisateurs")} if insp.has_table("utilisateurs") else set()
         cols_medias = {c["name"] for c in insp.get_columns("medias")} if insp.has_table("medias") else set()
         cols_analyses = {c["name"] for c in insp.get_columns("analyses_ia")} if insp.has_table("analyses_ia") else set()
         cols_audits = {c["name"] for c in insp.get_columns("journal_audits")} if insp.has_table("journal_audits") else set()
+        watermark_migration_cols = (
+            {column["name"]: column for column in insp.get_columns("watermark_migrations")}
+            if insp.has_table("watermark_migrations")
+            else {}
+        )
     except Exception as e:
         print(f"[migrate] Erreur inspection tables : {e}")
         return
@@ -57,6 +63,10 @@ def _auto_migrate():
                 ("watermark_error", "TEXT"),
                 ("watermark_source", "VARCHAR(30)"),
                 ("watermark_migration_id", "INTEGER"),
+                ("optimized_file_path", "VARCHAR(255)"),
+                ("video_optimization_status", "VARCHAR(30) DEFAULT 'NOT_REQUIRED'"),
+                ("video_optimized_at", "TIMESTAMP"),
+                ("video_optimization_error", "TEXT"),
             ]
             for name, dtype in media_cols_add:
                 if name not in cols_medias:
@@ -106,6 +116,20 @@ def _auto_migrate():
                     print(f"[migrate] Colonne payments.{name} ajoutée.")
 
         # Contraintes d'intégrité et index PostgreSQL
+        # Disk sizes are stored in bytes. PostgreSQL INTEGER is limited to
+        # 2,147,483,647, so older schemas must be upgraded to BIGINT.
+        if engine.dialect.name == "postgresql":
+            for name in ("required_disk_bytes", "available_disk_bytes"):
+                column = watermark_migration_cols.get(name)
+                if column and not isinstance(column["type"], BigInteger):
+                    conn.execute(
+                        text(
+                            f"ALTER TABLE watermark_migrations "
+                            f"ALTER COLUMN {name} TYPE BIGINT USING {name}::BIGINT"
+                        )
+                    )
+                    print(f"[migrate] watermark_migrations.{name} converted to BIGINT.")
+
         try:
             if engine.dialect.name == "postgresql":
                 if insp.has_table("utilisateurs"):
@@ -329,3 +353,33 @@ def init_tfidf_index():
         print(f"[TF-IDF] Avertissement démarrage index : {e}")
     finally:
         db.close()
+
+
+@app.on_event("startup")
+def resume_watermark_migrations():
+    """Reprend les migrations interrompues par l'arrêt du serveur."""
+    from services.watermark_service import recover_interrupted_migrations, run_pending_watermarks
+
+    for migration_id, batch_size in recover_interrupted_migrations():
+        threading.Thread(
+            target=run_pending_watermarks,
+            args=(migration_id, batch_size),
+            name=f"watermark-migration-{migration_id}",
+            daemon=True,
+        ).start()
+
+
+@app.on_event("startup")
+def resume_video_optimizations():
+    """Reprend les encodages FFmpeg interrompus par un redémarrage."""
+    from services.video_optimization_service import (
+        recover_interrupted_video_optimizations,
+        run_pending_video_optimizations,
+    )
+
+    if recover_interrupted_video_optimizations():
+        threading.Thread(
+            target=run_pending_video_optimizations,
+            name="video-optimization-recovery",
+            daemon=True,
+        ).start()

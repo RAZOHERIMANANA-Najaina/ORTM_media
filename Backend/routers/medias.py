@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File, Form, Query, BackgroundTasks
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import or_, func
+from sqlalchemy import and_, or_, func
 from database import get_db
 from routers.analyses_ia import declencher_analyse_media
 from services.ia.search_tfidf import search_engine
@@ -41,9 +41,12 @@ from dependencies.permissions import (
 from services.monetisation.access_service import verifier_acces_media, debloquer_media
 from services.monetisation.wallet_service import obtenir_ou_creer_wallet
 from services.watermark_service import (
+    is_ready_for_public_playback,
     queue_uploaded_video,
-    run_pending_watermarks,
-    settings_has_usable_logo,
+)
+from services.video_optimization_service import (
+    queue_video_optimization,
+    run_pending_video_optimizations,
 )
 
 router = APIRouter(prefix="/medias", tags=["Médias"])
@@ -102,6 +105,56 @@ def _safe_upload_path(path: str) -> Path:
                 detail="Fichier introuvable.",
             )
     return candidate
+
+
+def _public_media_visibility_filter():
+    """Empêche d'annoncer une vidéo tant que sa version web n'est pas prête."""
+    return or_(
+        func.upper(models.Media.type_media) != "VIDEO",
+        and_(
+            or_(
+                # Compatibilité des vidéos déjà filigranées avant l'ajout du
+                # pipeline d'optimisation : elles ne doivent pas disparaître.
+                and_(
+                    models.Media.watermark_processing_status == "COMPLETED",
+                    models.Media.watermarked_file_path.isnot(None),
+                ),
+                # Nouveau flux sans logo : seule la sortie web validée est
+                # publiée.
+                and_(
+                    models.Media.video_optimization_status == "COMPLETED",
+                    models.Media.optimized_file_path.isnot(None),
+                    models.Media.watermark_processing_status == "NOT_CONFIGURED",
+                ),
+            ),
+        ),
+    )
+
+
+def _public_media_file_or_404(media: models.Media) -> Path:
+    """Retourne exclusivement le fichier diffusable dans l'espace client."""
+    if not is_ready_for_public_playback(media):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Cette vidéo est en préparation et sera publiée après l'application du filigrane.",
+        )
+    if (media.type_media or "").upper() == "VIDEO":
+        # Le filigrane, s'il est configuré, est la version prioritaire. Sans
+        # filigrane, la sortie optimisée H.264/AAC devient le fichier diffusé.
+        file_path = (
+            getattr(media, "watermarked_file_path", None)
+            if getattr(media, "watermark_processing_status", None) == "COMPLETED"
+            else None
+        ) or getattr(media, "optimized_file_path", None) or getattr(media, "watermarked_file_path", None)
+    else:
+        file_path = media.chemin_fichier
+    try:
+        path = _safe_upload_path(file_path or "")
+    except HTTPException:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Fichier média introuvable.") from None
+    if not path.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Fichier média introuvable.")
+    return path
 
 
 def _file_media_type(path: str) -> str:
@@ -170,6 +223,15 @@ def lire_fichier_protege(
                         detail="Authentification requise.",
                     )
                 require_media_access(current_user, media, db, "media.read")
+            elif (media.type_media or "").upper() == "VIDEO":
+                # Le point d'accès par chemin ne doit jamais pouvoir servir
+                # l'original d'une vidéo déclarée publique.
+                public_path = _public_media_file_or_404(media)
+                if safe_path != public_path:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Fichier média introuvable.",
+                    )
 
             # ── Vérification d'accès pour les contenus payants ──
             if media.type_acces == "PAYANT" and (media.prix_credits or 0) > 0:
@@ -302,18 +364,19 @@ def televerser_media(
         telechargements=0,
     )
     if tm_upper == "VIDEO":
-        # L'upload reste immédiatement disponible pour le circuit éditorial;
-        # le rendu FFmpeg est fait hors requête et ne remplace jamais la source.
+        # L'original est conservé, puis l'encodage web et éventuellement le
+        # filigrane seront exécutés après la réponse HTTP.
         queue_uploaded_video(nouveau_media)
+        queue_video_optimization(nouveau_media)
 
     db.add(nouveau_media)
     db.commit()
     db.refresh(nouveau_media)
 
     if tm_upper == "VIDEO":
-        watermark_settings = db.query(models.WatermarkSettings).order_by(models.WatermarkSettings.id.asc()).first()
-        if watermark_settings and watermark_settings.is_enabled and settings_has_usable_logo(watermark_settings):
-            background_tasks.add_task(run_pending_watermarks)
+        # BackgroundTasks exécute le worker après l'envoi du 201. Le worker
+        # maintient sa propre file et ne laisse jamais FFmpeg bloquer HTTP.
+        background_tasks.add_task(run_pending_video_optimizations)
 
     enregistrer_audit(
         db=db,
@@ -507,6 +570,7 @@ def rechercher_medias_publics(
         models.Media.statut == "VALIDE",
         models.Media.est_public == True,
         models.Media.est_supprime.is_(False),
+        _public_media_visibility_filter(),
     )
 
     if type_media and type_media != "TOUS":
@@ -724,7 +788,11 @@ def rechercher_medias_publics(
 def lister_categories(db: Session = Depends(get_db)):
     rows = (
         db.query(models.Media.categorie, func.count(models.Media.id))
-        .filter(models.Media.statut == "VALIDE", models.Media.est_public == True)
+        .filter(
+            models.Media.statut == "VALIDE",
+            models.Media.est_public == True,
+            _public_media_visibility_filter(),
+        )
         .group_by(models.Media.categorie)
         .all()
     )
@@ -747,6 +815,7 @@ def obtenir_media_public(
             models.Media.id == media_id,
             models.Media.statut == "VALIDE",
             models.Media.est_public == True,
+            _public_media_visibility_filter(),
         )
         .first()
     )
@@ -866,6 +935,7 @@ def medias_similaires(media_id: int, limit: int = 6, db: Session = Depends(get_d
             models.Media.id != media_id,
             models.Media.statut == "VALIDE",
             models.Media.est_public == True,
+            _public_media_visibility_filter(),
         )
     )
 
@@ -938,8 +1008,7 @@ def telecharger_media_public(
             detail="Veuillez vous connecter pour télécharger les contenus vidéo et audio de l'ORTM.",
         )
 
-    if not media.chemin_fichier or not os.path.exists(media.chemin_fichier):
-        raise HTTPException(status_code=404, detail="Fichier introuvable sur le serveur.")
+    public_file = _public_media_file_or_404(media)
 
     media.telechargements = (media.telechargements or 0) + 1
     db.commit()
@@ -954,9 +1023,9 @@ def telecharger_media_public(
     )
 
     return FileResponse(
-        media.chemin_fichier,
+        str(public_file),
         media_type="application/octet-stream",
-        filename=os.path.basename(media.chemin_fichier),
+        filename=public_file.name,
     )
 
 
@@ -994,10 +1063,9 @@ def lire_media_public(
                 detail=f"Contenu payant ({prix} crédits). Vous devez débloquer ce contenu pour le visionner.",
             )
 
-    if not media.chemin_fichier or not os.path.exists(media.chemin_fichier):
-        raise HTTPException(status_code=404, detail="Fichier introuvable.")
+    public_file = _public_media_file_or_404(media)
 
-    ext = os.path.splitext(media.chemin_fichier)[1].lower()
+    ext = public_file.suffix.lower()
     mt = "application/octet-stream"
     if ext in (".mp4", ".webm"):
         mt = f"video/{ext[1:]}"
@@ -1008,7 +1076,7 @@ def lire_media_public(
     elif ext == ".pdf":
         mt = "application/pdf"
 
-    return FileResponse(media.chemin_fichier, media_type=mt)
+    return FileResponse(str(public_file), media_type=mt)
 
 
 @router.get("/{media_id}/acces", response_model=schemas.MediaAccessStatusResponse)
@@ -1124,6 +1192,22 @@ def modifier_media(
     data = updates.model_dump(exclude_unset=True)
     if "statut" in data and data["statut"] != ancien_statut and not is_validator_or_admin(current_user):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Seul un valideur peut changer le statut éditorial.")
+
+    target_type = str(data.get("type_media", media.type_media) or "").upper()
+    target_status = str(data.get("statut", media.statut) or "").upper()
+    target_public = bool(data.get("est_public", media.est_public))
+    publishing_requested = (
+        ("statut" in data and target_status == "VALIDE" and ancien_statut != "VALIDE")
+        or ("est_public" in data and target_public and not media.est_public)
+        or ("type_media" in data and target_type == "VIDEO" and target_status == "VALIDE" and target_public)
+    )
+    if target_type == "VIDEO" and target_status == "VALIDE" and target_public and publishing_requested:
+        if not is_ready_for_public_playback(media):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="La vidéo doit être filigranée avec succès avant sa publication dans l'espace client.",
+            )
+
     for k, v in data.items():
         if hasattr(media, k) and v is not None:
             setattr(media, k, v)

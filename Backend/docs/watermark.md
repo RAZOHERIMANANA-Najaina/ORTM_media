@@ -45,6 +45,16 @@ l'application, sans exposer la source.
 Le propriétaire, un valideur ou un administrateur peut obtenir l'original via
 `GET /medias/{media_id}/original` avec la permission `media.download`.
 
+## Règle de diffusion publique
+
+Une vidéo est visible dans l'espace client uniquement lorsque son état est
+`COMPLETED` et que son fichier filigrané existe. Tant que le rendu est en
+attente, en cours ou en échec, elle est retirée du catalogue public et les
+liens publics de lecture ou de téléchargement ne servent jamais l'original.
+La validation d'une nouvelle vidéo publique est donc refusée avant la fin du
+traitement. Si une archive déjà publique n'a pas de filigrane, lancez la
+migration ci-dessous : elle restera masquée du portail jusqu'à son traitement.
+
 ## Migration des archives
 
 Ne lancez jamais directement une migration en production :
@@ -53,7 +63,7 @@ Ne lancez jamais directement une migration en production :
    lot (1 à 10) et cliquer sur **Simuler**.
 2. Vérifier le nombre détecté, l'espace libre et l'estimation de stockage.
 3. Cliquer sur **Lancer après confirmation** et confirmer la boîte de dialogue.
-4. Suivre la progression; **Suspendre** prend effet entre deux vidéos et
+4. Suivre la progression; **Suspendre** prend effet à la fin du lot en cours et
    **Reprendre** relance uniquement les éléments restant en attente.
 5. Utiliser **Relancer les échecs** pour ne remettre en file que les vidéos en
    erreur.
@@ -66,7 +76,8 @@ une version filigranée n'est publiée qu'après validation FFprobe.
 ## Limites d'exploitation
 
 La file utilise les tâches d'arrière-plan FastAPI et un verrou de processus;
-elle traite les vidéos séquentiellement pour limiter CPU, mémoire et disque.
+elle traite jusqu'à trois vidéos en parallèle, en tenant compte du nombre de
+cœurs CPU disponibles, afin d'accélérer les lots sans saturer la machine.
 Pour un déploiement avec plusieurs processus ou plusieurs machines, exécuter un
 seul worker applicatif pour ce module ou remplacer l'appel
 `run_pending_watermarks` par la file partagée de l'infrastructure (Celery/RQ,
