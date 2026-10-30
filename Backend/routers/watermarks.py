@@ -24,6 +24,7 @@ from services.watermark_service import (
     eligible_videos,
     get_or_create_settings,
     prepare_migration,
+    queue_uploaded_video,
     retry_failed,
     run_pending_watermarks,
     save_logo,
@@ -372,3 +373,109 @@ def retry_failed_videos(
         request=request,
     )
     return {"queued": count}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Gestion individuelle du filigrane par média
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.post("/apply/{media_id}", response_model=schemas.MediaResponse)
+def apply_watermark_to_media(
+    media_id: int,
+    background_tasks: BackgroundTasks,
+    request: Request,
+    current_user: models.Utilisateur = Depends(_admin),
+    db: Session = Depends(get_db),
+):
+    """Applique (ou réapplique) le filigrane sur un média vidéo individuel.
+
+    Le traitement est asynchrone : le statut passe immédiatement à PENDING,
+    puis le worker FFmpeg encode en arrière-plan.
+    """
+    media = db.query(models.Media).filter(models.Media.id == media_id).first()
+    if not media:
+        raise HTTPException(status_code=404, detail="Média introuvable.")
+    if (media.type_media or "").upper() != "VIDEO":
+        raise HTTPException(
+            status_code=422,
+            detail="Le filigrane ne s'applique qu'aux vidéos.",
+        )
+    if media.est_supprime:
+        raise HTTPException(status_code=410, detail="Ce média a été supprimé.")
+
+    settings = get_or_create_settings(db)
+    if not settings.is_enabled or not settings_has_usable_logo(settings):
+        raise HTTPException(
+            status_code=409,
+            detail="Aucun logo de filigrane n'est configuré. Importez d'abord un logo dans l'espace filigrane.",
+        )
+
+    # Remet le média en file d'attente (idempotent)
+    queue_uploaded_video(media)
+    media.watermark_source = "ADMIN_MANUAL"
+    db.commit()
+    db.refresh(media)
+
+    background_tasks.add_task(run_pending_watermarks)
+
+    enregistrer_audit(
+        db=db,
+        action="APPLICATION_FILIGRANE_INDIVIDUEL",
+        details=f"Filigrane demandé manuellement pour le média #{media_id} « {media.titre} ».",
+        utilisateur_id=current_user.id,
+        element_type="MEDIA",
+        element_id=media_id,
+        request=request,
+    )
+    return media
+
+
+@router.post("/remove/{media_id}", response_model=schemas.MediaResponse)
+def remove_watermark_from_media(
+    media_id: int,
+    request: Request,
+    current_user: models.Utilisateur = Depends(_admin),
+    db: Session = Depends(get_db),
+):
+    """Retire le filigrane d'un média et restaure la version originale/optimisée.
+
+    Le fichier filigrané n'est pas supprimé du disque (il reste dans
+    uploads/watermarks/rendered/) afin de pouvoir être réappliqué sans
+    ré-encoder. Seul le pointeur actif est restauré.
+    """
+    media = db.query(models.Media).filter(models.Media.id == media_id).first()
+    if not media:
+        raise HTTPException(status_code=404, detail="Média introuvable.")
+    if (media.type_media or "").upper() != "VIDEO":
+        raise HTTPException(
+            status_code=422,
+            detail="Le filigrane ne s'applique qu'aux vidéos.",
+        )
+    if media.est_supprime:
+        raise HTTPException(status_code=410, detail="Ce média a été supprimé.")
+
+    # Restaure le fichier actif vers l'original ou l'optimisé
+    original = (
+        getattr(media, "original_file_path", None)
+        or getattr(media, "optimized_file_path", None)
+        or media.chemin_fichier
+    )
+    media.chemin_fichier = original
+    media.watermarked_file_path = None
+    media.watermark_processing_status = "REMOVED"
+    media.watermark_error = None
+    media.watermark_version = None
+    db.commit()
+    db.refresh(media)
+
+    enregistrer_audit(
+        db=db,
+        action="SUPPRESSION_FILIGRANE_INDIVIDUEL",
+        details=f"Filigrane retiré du média #{media_id} « {media.titre} ». Fichier actif restauré vers l'original.",
+        utilisateur_id=current_user.id,
+        element_type="MEDIA",
+        element_id=media_id,
+        request=request,
+    )
+    return media
+
